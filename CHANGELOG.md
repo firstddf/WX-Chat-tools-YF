@@ -38,6 +38,11 @@
   mock `appInfo.version` / `about_version` e2e 断言 / README 下载名。
 - 安装包：`微信聊天记录工具_0.2.2_x64-setup.exe` **15,516,509 B（14.80 MiB）**，
   exe 与安装包 FileVersion 均 **0.2.2**；sidecar 为本轮修订版（热修已先期部署）。
+- **安装包打不开已修**：构建产物继承工作区 DSH 沙箱的 **Low IL** 标签 →
+  安装器写不了 Medium 的 `%TEMP%` → NSIS `Error writing temporary file`。
+  `scripts/fix-dev-integrity.ps1` 补 UTF-8 BOM（PS5.1 下原本书就解析失败）+
+  覆盖 `sidecar\dist`/`src-tauri\binaries`，**构建后必跑**；修后原路径与真实安装
+  均退出码 0（详见 docs/05 §0.2.2 第 5 节）。
 
 ### 测试基线演进
 
