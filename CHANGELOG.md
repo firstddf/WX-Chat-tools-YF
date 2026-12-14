@@ -32,6 +32,13 @@
 
 - CHANGELOG 0.2.2 节、docs/05 当日章、docs/04 基线行；README 版本与下载名。
 
+### 构建与产物
+
+- 版本 bump 0.2.2：`package.json` / `tauri.conf.json` / `Cargo.toml` / `Cargo.lock` /
+  mock `appInfo.version` / `about_version` e2e 断言 / README 下载名。
+- 安装包：`微信聊天记录工具_0.2.2_x64-setup.exe` **15,516,509 B（14.80 MiB）**，
+  exe 与安装包 FileVersion 均 **0.2.2**；sidecar 为本轮修订版（热修已先期部署）。
+
 ### 测试基线演进
 
 | 日期 | 基线 | 构成 |
