@@ -26,3 +26,6 @@ src-tauri/logs/
 run_out.txt
 run_err.txt
 canary-root.txt
+
+# sidecar --selftest 临时产物（2026-12-14）
+sidecar/tracktest_*/

@@ -116,7 +116,7 @@ export class MockIpc implements Ipc {
     this.fail('appInfo');
     return {
       name: '微信聊天记录工具',
-      version: '0.2.1',
+      version: '0.2.2',
       protocol_version: PROTOCOL_VERSION,
       sidecar: { state: 'ready', protocol_version: PROTOCOL_VERSION },
     };

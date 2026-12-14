@@ -906,11 +906,16 @@ TRACK_RULES = "\n".join([
     "1) 按含义判断，不依赖固定关键字；标签不固定(寄出/退回/返厂/补发/收货/退货/快递/运单单号等)或完全没有标签，只要语义上是快递运单号就提取。常见于讨论退货、取件、寄回、补发、物流跟踪的消息。content 中可能夹杂引用的 XML(<msg><appmsg>...)，单号可能出现在 <title> 或正文片段里，照常提取。",
     "2) 包含：带快递前缀的单号(YT/JT/SF/ZT/YD/ST/EMS/DPK/JD/JDX/PH等，大小写不论)；纯数字运单号(通常9~16位，可能写成分组空格如 7373 3342 2427 86 或带连字符)；紧跟快递公司名(韵达/中通/极兔/顺丰/申通/圆通/德邦等)后的数字；单号清单(一行多个、后缀带'肽N'等产品备注)。",
     "3) 排除：手机号(11位且1[3-9]开头且无字母前缀)、银行卡号(16~19位62开头且无字母前缀)、身份证、群号/QQ号、日期时间(2026-11-03、10.12、15:20 等)、数量金额、文件名及大小、订单ID/订单号(如 Q/S+长串、'订单ID：680711307')、验证码、XML里的时间戳/长度/md5字段、微信ID(wxid/wt开头)、电子发票(DZFP)。若消息明确把某数字当运单号使用则提取。",
-    "4) 一行多个单号全部提取，按出现顺序；规范化：去数字内部空格/连字符，字母前缀转大写(如 yt25 9584 7844 252 -> YT2595847844252)。",
+    "4) 一行多个单号全部提取，按出现顺序；规范化：去数字内部空格/连字符/点号(如 yt25 9584 7844 252 -> YT2595847844252，jt31870756.42746 -> JT3187075642746)，字母前缀转大写。",
     '最后只输出一个 JSON 对象，形如 {"行号": ["单号1", "单号2"]}，不要输出任何其他文字。没有单号的行不要包含。行号是字符串。',
 ])
 
-PREF_RE = re.compile(r"(?<![A-Za-z0-9])[A-Za-z]{2,4}[\s\-_]*\d(?:[\s\-_]*\d){7,}")
+# 2026-12-14 BUG 修订：**前缀型**单号的分隔符允许点号——原文里单号常被打成
+# `jt31870756.42746`（小数点/误触），旧正则在此截断 → 本地提取只剩 8 位。
+# 只放开 PREF（字母前缀型；日期/金额/文件名长不成「2~4 字母 + 点号数字串」）；
+# **RUN 不放点号**：实测放开会让 RUN 跨行拼出 `①2026.10.29`、跨行金额
+# `12414.79\n12.09`、文件名 `267_82.00_2026.12.09` 噪声候选（2026-12-14 实测 +9 行全为噪声）。
+PREF_RE = re.compile(r"(?<![A-Za-z0-9])[A-Za-z]{2,4}[\s\-_.]*\d(?:[\s\-_.]*\d){7,}")
 RUN_RE = re.compile(r"(?<![0-9A-Za-z])\d[\d\s\-_]{5,}\d(?![0-9A-Za-z])")
 
 
@@ -944,8 +949,15 @@ def is_candidate(content: str) -> bool:
 
 
 def norm(s: str) -> str:
-    """校验/比对归一：NFKC + 去空白/连字符/下划线 + 大写（与宽筛提取同口径）。"""
-    return re.sub(r"[\s\-_]+", "", unicodedata.normalize("NFKC", s)).upper()
+    """校验/比对归一：NFKC + **只保留字母/数字**（含中文）+ 大写。
+
+    2026-12-14 BUG 修订：旧口径只去空白/连字符/下划线，标点保留——
+    原文 `jt31870756.42746` 提取出的 `JT3187075642746` 因此匹配不上，
+    被误判 NOT-IN-SOURCE 而中止导出（真实案例：2026-12-14 第 19781 行）。
+    现改为剔除全部非字母数字字符；中文等字字符保留作分隔屏障，
+    避免「数字被中文隔开」被误判为包含。
+    """
+    return re.sub(r"[\W_]+", "", unicodedata.normalize("NFKC", s)).upper()
 
 
 def local_extract(content: str) -> list[str]:
@@ -960,7 +972,7 @@ def local_extract(content: str) -> list[str]:
     t = unicodedata.normalize("NFKC", content)
     found: list[str] = []
     for m in PREF_RE.finditer(t):
-        found.append(re.sub(r"[\s\-_]+", "", m.group(0)).upper())
+        found.append(norm(m.group(0)))
     for m in RUN_RE.finditer(t):
         d = digit_count(m.group(0))
         if not (9 <= len(d) <= 16):          # AI 规则：纯数字运单号通常 9~16 位
@@ -1532,7 +1544,37 @@ def selftest() -> None:
     assert local_extract("卡号 6222021234567890123") == []       # 银行卡排除
     assert local_extract("日期 20261103104500") == []            # 日期时间排除
     assert local_extract("[表情]") == []
+    # 2026-12-14 BUG 修订：单号夹点号（原文 jt31870756.42746）
+    # 旧正则在点号处截断 → 只剩 8 位；旧 norm 保留点号 → 校验误判 NOT-IN-SOURCE
+    assert is_candidate("jt31870756.42746肽八")
+    assert norm("jt31870756.42746") == "JT3187075642746"
+    assert local_extract("jt31870756.42746肽八") == ["JT3187075642746"]
+    assert local_extract("服务器 192.168.1.100 端口") == []   # IPv4 不是单号
     print("本地提取 OK")
+
+    print("== selftest: 校验归一（点号单号不误判）==")
+    with tempfile.TemporaryDirectory(prefix="trackval_") as td:
+        vcsv = os.path.join(td, "in.csv")
+        with open(vcsv, "w", encoding="utf-8-sig", newline="") as f:
+            w = csv.writer(f)
+            w.writerow(["时间", "日期", "会话", "群号", "发送人", "类型",
+                        "内容", "附件", "附件路径"])
+            w.writerow(["t1", "d1", "s1", "g1", "u1", "文本",
+                        "jt31870756.42746肽八", "", ""])
+        vout = os.path.join(td, "out.csv")
+        # 旧版在此抛 ValueError("校验发现 1 个疑点，已中止…")
+        merge_and_build(vcsv, {}, {"1": ["JT3187075642746"]},
+                        vout, lambda _m: None, force=False)
+        assert os.path.isfile(vout), "点号单号必须正常导出"
+        # 校验没有被放宽成摆设：真不在原文的单号仍要中止
+        try:
+            merge_and_build(vcsv, {}, {"1": ["YT9999999999999"]},
+                            vout, lambda _m: None, force=False)
+        except ValueError as exc:
+            assert "疑点" in str(exc), exc
+        else:
+            raise AssertionError("NOT-IN-SOURCE 疑点未被检出")
+    print("校验归一 OK")
 
     print("== selftest: JSON 解析容错 ==")
     assert parse_model_json('{"3": ["YT1234567890123"]}') == {"3": ["YT1234567890123"]}

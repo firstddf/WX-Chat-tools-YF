@@ -1942,6 +1942,50 @@ def test_extract_tracking_selftest_cli() -> None:
     assert "URLError" not in proc.stderr
 
 
+# ------------------------------------------ 2026-12-14 BUG 修订（点号单号）
+
+def test_extract_tracking_dotted_tracking_number() -> None:
+    """原文单号夹点号不得误判（NOT-IN-SOURCE 中止）。
+
+    真实案例（2026-12-14 第 19781 行）：原文 ``jt31870756.42746`` 被提取为
+    ``JT3187075642746``——旧 ``norm()`` 只去空白/连字符/下划线，点号留在
+    归一结果里 → 子串比对失败 → 1 个疑点 → 导出中止。
+
+    修订两半：① 归一只保留字母数字（点号等标点不再阻断匹配）；
+    ② 校验不得放宽成摆设——真不在原文的单号仍必须报疑点。
+    """
+    import csv as _csv
+
+    with tempfile.TemporaryDirectory(prefix="trackdot_") as td:
+        root = Path(td)
+        in_csv = root / "in.csv"
+        with open(in_csv, "w", encoding="utf-8-sig", newline="") as f:
+            w = _csv.writer(f)
+            w.writerow(["时间", "日期", "会话", "群号", "发送人", "类型",
+                        "内容", "附件", "附件路径"])
+            w.writerow(["t1", "d1", "s1", "g1", "u1", "文本",
+                        "jt31870756.42746肽八", "", ""])
+        out = str(root / "out.csv")
+
+        # 旧版在此抛 ValueError("校验发现 1 个疑点，已中止（可用 force 强制导出）")
+        launcher.merge_and_build(str(in_csv), {}, {"1": ["JT3187075642746"]},
+                                 out, lambda _m: None, force=False)
+        assert Path(out).is_file(), "点号单号必须正常导出"
+
+        try:
+            launcher.merge_and_build(str(in_csv), {}, {"1": ["YT9999999999999"]},
+                                     out, lambda _m: None, force=False)
+        except ValueError as exc:
+            assert "疑点" in str(exc), exc
+        else:
+            raise AssertionError("NOT-IN-SOURCE 疑点未被检出（校验被放宽？）")
+
+    # 本地提取：点号不再截断单号；IPv4 形态不算单号
+    assert launcher.norm("jt31870756.42746") == "JT3187075642746"
+    assert launcher.local_extract("jt31870756.42746肽八") == ["JT3187075642746"]
+    assert launcher.local_extract("服务器 192.168.1.100 端口") == []
+
+
 # ---------------------------------------------------------------- 直跑入口
 
 def main() -> int:
